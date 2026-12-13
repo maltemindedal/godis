@@ -1,10 +1,20 @@
 # shellcheck shell=bash
-# Sourced by scripts/gate.sh and .agents/skills/verify-stash/scripts/verify.sh so
-# both read the pins the same way. Run from the repo root. Each function prints the
-# value, or names the problem on stderr and returns 1.
+# Shared by the development scripts and verify-stash. Run from the repo root.
+# Each function prints the value, or names the problem on stderr and returns 1.
 
 pins_say() {
   printf '%s: %s\n' "${pins_prefix:-pins}" "$*" >&2
+}
+
+# The floor toolchain is named once, in gate.sh.
+pinned_go_toolchain() {
+  local floor
+  floor="$(sed -n 's/^floor=\(go[0-9][0-9.]*\)$/\1/p' scripts/gate.sh)"
+  if [ -z "$floor" ]; then
+    pins_say "cannot read the floor toolchain from scripts/gate.sh"
+    return 1
+  fi
+  printf '%s\n' "$floor"
 }
 
 # The golangci-lint version ci.yml pins, so ci.yml stays the one place that says it.

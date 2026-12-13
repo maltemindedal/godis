@@ -89,9 +89,9 @@ patterns=("$@")
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-# The floor toolchain is named once, in gate.sh.
-floor="$(sed -n 's/^floor=\(go[0-9][0-9.]*\)$/\1/p' scripts/gate.sh)"
-[ -n "$floor" ] || die "cannot read the floor toolchain from scripts/gate.sh"
+# shellcheck source=scripts/pins.sh
+. scripts/pins.sh
+floor="$(pins_prefix=bench pinned_go_toolchain)"
 export GOTOOLCHAIN="$floor"
 
 if ! base_commit="$(git rev-parse --verify --quiet "$base_ref^{commit}")"; then
