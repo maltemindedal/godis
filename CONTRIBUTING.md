@@ -39,6 +39,18 @@ for t in darwin/amd64 darwin/arm64 windows/amd64; do CGO_ENABLED=0 GOOS=${t%/*} 
 
 The CI `race` job runs the tests under the race detector in random order (`-shuffle=on`) to catch tests that depend on each other. A failing run prints the shuffle seed; repeat it with `go test -race -shuffle=<seed> ./...`.
 
+### Focused tests in Docker
+
+For quick iterations, pass packages and `go test` flags to [`scripts/docker-test.sh`](scripts/docker-test.sh). Package paths are relative to the repository root.
+
+```bash
+scripts/docker-test.sh ./internal/storage -run '^TestStoreActiveEvictionReportsExpiredKeys$' -v
+scripts/docker-test.sh ./test -run '^TestMasterFullResyncTransfersExistingKeyspace$' -v
+scripts/docker-test.sh -race -shuffle=on ./internal/server/output/...
+```
+
+Each run uses a fresh Linux container on the Go version pinned in `scripts/gate.sh` and mounts the checkout read-only. Docker keeps compiled packages in the `stash-go-build` volume, with a separate cache directory per checkout. The helper passes `-count=1` so the tests run every time. Run the full `scripts/gate.sh` before opening a PR.
+
 ## Benchmarks
 
 A performance change is judged against the commit it replaces, not by absolute numbers. Run [`scripts/bench.sh`](scripts/bench.sh) on a quiet machine, with nothing else competing for the CPUs (on a shared machine hold a lock around the run, for example with `flock`; the script takes none):
