@@ -39,6 +39,18 @@ for t in darwin/amd64 darwin/arm64 windows/amd64; do CGO_ENABLED=0 GOOS=${t%/*} 
 
 The CI `race` job runs the tests under the race detector in random order (`-shuffle=on`) to catch tests that depend on each other. A failing run prints the shuffle seed; repeat it with `go test -race -shuffle=<seed> ./...`.
 
+### Local test parallelism
+
+When sharing a machine, set `AGENT_TEST_WORKERS` for one run to limit how many packages Go builds or tests at once.
+
+```bash
+AGENT_TEST_WORKERS=2 scripts/docker-test.sh ./internal/...
+GOTOOLCHAIN=go1.21.13 AGENT_TEST_WORKERS=2 scripts/go-test.sh ./internal/...
+AGENT_TEST_WORKERS=4 scripts/gate.sh
+```
+
+The gate and `verify-stash` use the same helper for their test steps. It ignores missing or invalid hints and only applies a positive integer below the CPU count or an explicit `GOMAXPROCS`. An explicit `-p`, as in `scripts/docker-test.sh -p 1 ./internal/...`, takes precedence. Native runs also respect `-p` in `GOFLAGS` and use the selected Go toolchain. This leaves parallelism within each test binary unchanged. Run `scripts/bench.sh` separately on a quiet machine.
+
 ### Focused tests in Docker
 
 For quick iterations, pass packages and `go test` flags to [`scripts/docker-test.sh`](scripts/docker-test.sh). Package paths are relative to the repository root.
