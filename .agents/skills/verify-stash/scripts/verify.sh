@@ -62,7 +62,7 @@ doctor() {
 build() { run build go build -o "$BIN" ./cmd/stash; }
 
 test_go() {
-  run test go test ./... || FAILED=1
+  run test scripts/go-test.sh ./... || FAILED=1
   expect "go test exits 0" "$ART/test.exit" "^0$"
   if grep -E "^(FAIL|--- FAIL)" "$ART/test.stdout" > "$ART/test.failures"; then echo "  FAIL $(wc -l < "$ART/test.failures") failing lines in test.stdout"; FAILED=1; fi
   echo "  $(grep -c '^ok ' "$ART/test.stdout") packages ok"

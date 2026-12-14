@@ -34,11 +34,18 @@ pinned_lint_version() {
   esac
 }
 
+# GOFLAGS also applies to go env. Force a read-only, plain-text query
+# even with -u, -w or -json. Go 1.21 lacks -changed.
+go_env_value() {
+  go env -u=false -w=false -json=false -changed=false "$1" 2>/dev/null ||
+    go env -u=false -w=false -json=false "$1"
+}
+
 # Exit 0 when the go on PATH is 1.21 or newer. Older go ignores GOTOOLCHAIN, so it
 # would silently run itself instead of the floor.
 go_honours_gotoolchain() {
   local v major minor
-  v="$(GOTOOLCHAIN=local go env GOVERSION 2>/dev/null)" || v=""
+  v="$(GOTOOLCHAIN=local go_env_value GOVERSION 2>/dev/null)" || v=""
   v="${v#go}"
   major="${v%%.*}"
   minor="${v#*.}"

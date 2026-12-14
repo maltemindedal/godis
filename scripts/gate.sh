@@ -110,7 +110,7 @@ lint_install_hint() {
 # Go is installed.
 check_gofmt() {
   local unformatted
-  unformatted="$("$(go env GOROOT)/bin/gofmt" -s -l .)"
+  unformatted="$("$(go_env_value GOROOT)/bin/gofmt" -s -l .)"
   if [ -n "$unformatted" ]; then
     printf '%s\n' "$unformatted" >&2
     say "the files above need gofmt -s; fix with: gofmt -s -w ."
@@ -128,9 +128,9 @@ lint="${GOLANGCI_LINT:-golangci-lint}"
 step "gofmt" check_gofmt
 step "build" go build -o /dev/null ./cmd/stash
 step "vet" go vet ./...
-step "test" go test ./...
+step "test" scripts/go-test.sh ./...
 step "lint" "$lint" run
-step "race" go test -race -shuffle=on ./...
+step "race" scripts/go-test.sh -race -shuffle=on ./...
 for target in darwin/amd64 darwin/arm64 windows/amd64; do
   step "vet $target" env CGO_ENABLED=0 GOOS="${target%/*}" GOARCH="${target#*/}" go vet ./...
 done
