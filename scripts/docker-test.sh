@@ -17,5 +17,4 @@ root="$(pwd -P)"
 # -count=1 bypasses cached test results while keeping the build cache warm.
 exec docker run --rm -v "$root:/src:ro" -w /src \
   -v stash-go-build:/go-build -e "GOCACHE=/go-build$root" \
-  -e GOTOOLCHAIN="$floor" -e AGENT_TEST_WORKERS "golang:${floor#go}" \
-  scripts/go-test.sh -count=1 "$@"
+  -e GOTOOLCHAIN="$floor" "golang:${floor#go}" go test -count=1 "$@"
