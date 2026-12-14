@@ -4,12 +4,11 @@ set -euo pipefail
 
 workers="${AGENT_TEST_WORKERS:-}"
 if [[ "$workers" =~ ^[1-9][0-9]*$ ]]; then
-  # Go defaults -p to GOMAXPROCS. Only reduce it, in the environment
-  # where Go runs (the container can have fewer CPUs than the host).
-  default="${GOMAXPROCS:-0}"
-  if ! [ "$default" -gt 0 ] 2>/dev/null; then
-    default="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN || echo 1)"
-  fi
+  # Both go test -p and compiler -c default to runtime.GOMAXPROCS(0).
+  # Ask the selected toolchain so Go's CPU quota handling applies. Help
+  # exits nonzero. If the format changes, leave Go's default alone.
+  default="$({ go tool compile -h 2>&1 || true; } |
+    sed -n 's/.*concurrency during compilation.*(default \([0-9][0-9]*\))$/\1/p')"
   if [ "$workers" -lt "$default" ] 2>/dev/null; then
     flags="${GOFLAGS:-}"
     if [ -z "$flags" ]; then

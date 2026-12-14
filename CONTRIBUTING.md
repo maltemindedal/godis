@@ -49,7 +49,7 @@ GOTOOLCHAIN=go1.21.13 AGENT_TEST_WORKERS=2 scripts/go-test.sh ./internal/...
 AGENT_TEST_WORKERS=4 scripts/gate.sh
 ```
 
-The gate and `verify-stash` use the same helper for their test steps. It ignores missing or invalid hints and only applies a positive integer below the CPU count or an explicit `GOMAXPROCS`. An explicit `-p`, as in `scripts/docker-test.sh -p 1 ./internal/...`, takes precedence. Native runs also respect `-p` in `GOFLAGS` and use the selected Go toolchain. This leaves parallelism within each test binary unchanged. Run `scripts/bench.sh` separately on a quiet machine.
+The gate and `verify-stash` use the same helper for their test steps. It ignores missing or invalid hints and only applies a positive integer below the selected toolchain's default package parallelism (`GOMAXPROCS`). An explicit `-p`, as in `scripts/docker-test.sh -p 1 ./internal/...`, takes precedence. Native runs also respect `-p` in `GOFLAGS`. This leaves parallelism within each test binary unchanged. Run `scripts/bench.sh` separately on a quiet machine.
 
 ### Focused tests in Docker
 
