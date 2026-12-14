@@ -8,7 +8,7 @@ description: Drive Stash (Redis-compatible TCP key/value server in Go) the way a
 Users touch Stash over TCP with RESP (`redis-cli` or any client). Contributors touch `go test` and `scripts/gate.sh`. This skill drives both, through one helper:
 
 ```sh
-.agents/skills/verify-stash/scripts/verify.sh <doctor|build|test|gate|launch|drive|persist|stop|cleanup|all>
+.agents/skills/verify-stash/scripts/verify.sh <doctor|build|test|gate|launch|drive|persist|event-loop|recovery|stop|cleanup|all>
 ```
 
 Each step prints `PASS`/`FAIL`/`SKIP` lines and ends with `RESULT: PASS`, `RESULT: PASS with SKIP` or `RESULT: FAIL`. The exit code is 0 unless something failed. A SKIP still means that step is unverified.
@@ -19,15 +19,17 @@ Each step prints `PASS`/`FAIL`/`SKIP` lines and ends with `RESULT: PASS`, `RESUL
 
 ## Doctor
 
-`verify.sh doctor` is read-only. It prints the commit, the `go version`, and the `go.mod` floor (1.21, which CI builds on). It checks for `python3`, which the RESP client needs, and for `golangci-lint`, which `gate` needs. It also reports whether this run's server is up. Run it first.
+`verify.sh doctor` prints the commit, Go version and module floor. It checks for Python 3, warns about a missing linter and reports whether this run's server is up. Go commands use the toolchain pinned in `scripts/gate.sh` (currently Go 1.21.13). Go may download it on first use.
 
 ## Drive
 
-- `test` runs `go test ./...` and requires exit 0 with no `FAIL` lines.
-- `gate` runs `scripts/gate.sh`, the repo's PR gate: gofmt, build, vet, test, lint, race and cross-OS vet on `GOTOOLCHAIN=go1.21.13`. It SKIPs if `golangci-lint` v2.13.2 is not on `PATH` or in `GOLANGCI_LINT`. It downloads the floor toolchain the first time.
+- `test` runs `go test -count=1 -json ./...`. It reports skipped tests by name and fails on cached results, test failures or no passing tests.
+- `gate` runs `scripts/gate.sh` with fresh test and shuffled race results. Both `gate` and `all` fail if the gate fails, either test pass is missing, or the pinned linter (v2.13.2) is unavailable. Set `GOLANGCI_LINT` to its path if needed.
 - `drive` sends `PING`, `SET verify:greeting hello`, `GET verify:greeting`, `DEL verify:counter` then `INCR verify:counter`, and an unknown command over real TCP through `scripts/resp.py <host:port> <args...>`. It asserts the replies `PONG`, `OK`, `"hello"`, `(integer) 1` (the DEL makes this hold on a rerun against the same AOF) and `(error) ERR unknown command...`.
 - `persist` writes a key, stops the server, checks that the AOF file on disk contains the key, restarts on the same AOF, and requires `GET` to return the value.
-- `all` runs doctor, test, gate, launch, drive, stop, persist and cleanup. It stops after doctor if doctor fails.
+- `event-loop` checks the blocking error, a successful list pop and continued service on one connection on Linux and macOS. Other systems report a skip.
+- `recovery` tests torn-tail repair across two restarts and refusal of a file with corruption between complete commands. Both probes launch their own loopback servers with disposable AOF files.
+- `all` runs doctor, gate (including the regular test pass), launch, drive, stop, persist, event-loop, recovery and cleanup. Use a fresh run. The binary checks can still run after a gate failure, which remains a failure.
 
 For a one-off command, run `python3 .agents/skills/verify-stash/scripts/resp.py "$(cat <artifacts>/server.addr)" <args...>`.
 
@@ -35,7 +37,7 @@ Feature recipes are in [`features/README.md`](features/README.md).
 
 ## Evidence
 
-Artifacts go to `$STASH_VERIFY_ARTIFACTS`, default `/tmp/stash-verify/<run-id>`. Set `STASH_VERIFY_RUN=<id>` to keep several steps in one directory. Each step writes `<name>.cmd`, `.stdout`, `.stderr` and `.exit`. The server log is `server.log`, and `persist` keeps `appendonly.aof.copy`. Drive the real binary over TCP, never internal packages. Record the reply and the side effect on disk.
+The helper prints a fresh directory under `/tmp/stash-verify/` unless you set `STASH_VERIFY_ARTIFACTS` or export one `STASH_VERIFY_RUN=<id>` for related steps. Recorded commands have `.cmd`, `.stdout`, `.stderr` and `.exit` files. Find Go test events in `test.stdout` or the two JSON files named in `gate.stdout`. The latest manual launch writes `server.log`. The probes retain replies, server logs and AOF copies.
 
 ## Cleanup
 

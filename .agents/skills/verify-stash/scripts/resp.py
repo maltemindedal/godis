@@ -27,9 +27,13 @@ def read_reply(f):
         return "\n".join(f"{i + 1}) {read_reply(f)}" for i in range(n)) or "(empty array)"
     raise SystemExit(f"unexpected reply type {line!r}")
 
-host, port = sys.argv[1].rsplit(":", 1)
-args = [a.encode() for a in sys.argv[2:]]
-frame = b"*%d\r\n" % len(args) + b"".join(b"$%d\r\n%s\r\n" % (len(a), a) for a in args)
-with socket.create_connection((host, int(port)), timeout=5) as s:
-    s.sendall(frame)
-    print(read_reply(s.makefile("rb")))
+def frame(*parts):
+    args = [a.encode() for a in parts]
+    return b"*%d\r\n" % len(args) + b"".join(b"$%d\r\n%s\r\n" % (len(a), a) for a in args)
+
+
+if __name__ == "__main__":
+    host, port = sys.argv[1].rsplit(":", 1)
+    with socket.create_connection((host, int(port)), timeout=5) as s:
+        s.sendall(frame(*sys.argv[2:]))
+        print(read_reply(s.makefile("rb")))

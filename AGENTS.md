@@ -87,7 +87,7 @@ Skills live in `.agents/skills/<name>/`, with a symlink per skill in `.claude/sk
 
 ### Verification
 
-`.agents/skills/verify-stash/` launches its own server on a free loopback port, drives it over RESP, checks AOF replay across a restart, and runs `go test` and `scripts/gate.sh`. Run `.agents/skills/verify-stash/scripts/verify.sh all` and read its exit status. Evidence goes to `/tmp/stash-verify/<run>/`.
+Run `.agents/skills/verify-stash/scripts/verify.sh all` and read its exit status and named skips. It runs the mandatory `scripts/gate.sh` with fresh normal and race tests, then drives private loopback servers over RESP to check strings, event-loop blocking behavior, AOF replay and recovery. A missing linter fails the gate. Evidence goes to `/tmp/stash-verify/<run>/`.
 
 ### Issue tracker
 

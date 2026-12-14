@@ -4,9 +4,9 @@ The maintained source for verifying Stash's user-facing behavior. Read this inde
 
 ## Baseline preconditions
 
-- Go on `PATH` (1.21 or newer), `python3`, and for `gate` `golangci-lint` v2.13.2.
+- Go on `PATH` (1.21 or newer), `python3`, and for `gate` and `all` `golangci-lint` v2.13.2.
 - `verify.sh doctor` exits 0.
-- Only drive a server that this run launched (`server.pid` in its artifacts directory).
+- Only drive a server that this run launched. Manual launches record `server.pid`. The automated probes manage their own child processes.
 
 ## Driving conventions
 
@@ -25,7 +25,7 @@ Each feature file has an H1, a paragraph, then `Sub-features`, `How to get to it
 
 ## Features
 
-- [Test and gate](./test-and-gate.md) covers `go test ./...` and `scripts/gate.sh`.
+- [Test and gate](./test-and-gate.md) covers fresh test results, skips and the mandatory PR gate.
 - [Strings over RESP](./strings.md) covers PING, SET, GET, INCR and unknown commands.
-- [AOF persistence](./aof-persistence.md) covers a write surviving a restart.
-- [Event-loop mode](./event-loop.md) covers the same journey under `--event-loop`.
+- [AOF persistence](./aof-persistence.md) covers clean replay, torn-tail recovery and refusal of corrupt data.
+- [Event-loop mode](./event-loop.md) checks blocking and immediately satisfiable list operations on the same connection.

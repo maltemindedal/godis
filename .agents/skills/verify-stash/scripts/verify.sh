@@ -1,19 +1,29 @@
 #!/usr/bin/env bash
 # Drive Stash the way a Redis client does and keep the evidence.
-# Usage: verify.sh <doctor|build|test|gate|launch|drive|persist|stop|cleanup|all>
+# Usage: verify.sh <doctor|build|test|gate|launch|drive|persist|event-loop|recovery|stop|cleanup|all>
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(git -C "$HERE" rev-parse --show-toplevel)"
-RUN_ID="${STASH_VERIFY_RUN:-$(date +%Y%m%d-%H%M%S)}"
-ART="${STASH_VERIFY_ARTIFACTS:-/tmp/stash-verify/$RUN_ID}"
+umask 077
+ART="${STASH_VERIFY_ARTIFACTS:-}"
+if [ -z "$ART" ]; then
+  mkdir -p /tmp/stash-verify || exit 1
+  ART="${STASH_VERIFY_RUN:+/tmp/stash-verify/$STASH_VERIFY_RUN}"
+  if [ -z "$ART" ]; then ART="$(mktemp -d /tmp/stash-verify/run.XXXXXXXX)" || exit 1; fi
+fi
+mkdir -p "$ART/work" || exit 1
+ART="$(cd "$ART" && pwd -P)" || exit 1
 WORK="$ART/work"
 BIN="$WORK/stash"
-mkdir -p "$ART" "$WORK"
 cd "$ROOT" || exit 1
+. scripts/pins.sh || exit 1
+pins_prefix=verify
+echo "artifacts: $ART"
 
 FAILED=0
 SKIPPED=0
+BUILT=no
 
 run() {
   local name="$1"; shift
@@ -33,24 +43,25 @@ expect() {
 addr() { cat "$ART/server.addr" 2>/dev/null; }
 
 # cmd <name> <arg>...: one RESP command against the running server, reply saved as <name>.stdout
-cmd() { local name="$1"; shift; run "$name" python3 "$HERE/resp.py" "$(addr)" "$@"; }
+cmd() { local name="$1"; shift; run "$name" python3 "$HERE/resp.py" "$(addr)" "$@" || FAILED=1; }
+
+use_floor() {
+  go_honours_gotoolchain || return 1
+  GOTOOLCHAIN="$(pinned_go_toolchain)" || return 1
+  export GOTOOLCHAIN
+}
 
 doctor() {
-  echo "artifacts: $ART"
   echo "repo: $ROOT @ $(git rev-parse --short HEAD) ($(git rev-parse --abbrev-ref HEAD))"
   command -v go >/dev/null || { echo "  FAIL go not on PATH"; return 1; }
-  echo "go: $(go version)"
-  if ! (cd "$ROOT" && . scripts/pins.sh && pins_prefix=doctor go_honours_gotoolchain); then
-    echo "  FAIL go on PATH is older than 1.21: GOTOOLCHAIN would be ignored"; return 1
-  fi
-  echo "  PASS go >= 1.21 (honours GOTOOLCHAIN)"
-  local floor; floor="$(sed -n 's/^go //p' go.mod)"
-  echo "go.mod floor: $floor (CI builds on it; scripts/gate.sh pins GOTOOLCHAIN=go1.21.13)"
+  use_floor || return 1
+  go version || return 1
+  echo "go.mod floor: $(sed -n 's/^go //p' go.mod)"
   command -v python3 >/dev/null && echo "  PASS python3 present (RESP client)" || { echo "  FAIL python3 missing: drive needs it"; return 1; }
-  if command -v golangci-lint >/dev/null || [ -n "${GOLANGCI_LINT:-}" ]; then
-    echo "  PASS golangci-lint available for gate"
+  if command -v "${GOLANGCI_LINT:-golangci-lint}" >/dev/null; then
+    echo "  INFO gate will check golangci-lint against $(pinned_lint_version)"
   else
-    echo "  WARN golangci-lint missing: gate will SKIP"
+    echo "  WARN golangci-lint missing: gate will fail"
   fi
   if [ -s "$ART/server.pid" ] && kill -0 "$(cat "$ART/server.pid")" 2>/dev/null; then
     echo "  PASS server from this run is up: pid $(cat "$ART/server.pid") at $(addr)"
@@ -59,27 +70,57 @@ doctor() {
   fi
 }
 
-build() { run build go build -o "$BIN" ./cmd/stash; }
+ensure_build() {
+  if [ "$BUILT" != yes ]; then
+    if ! use_floor || ! run build go build -o "$BIN" ./cmd/stash; then
+      FAILED=1
+      return 1
+    fi
+    BUILT=yes
+  fi
+}
+
+report_tests() {
+  python3 "$HERE/results.py" "$1"
+  case $? in
+    0) ;;
+    3) SKIPPED=1 ;;
+    *) FAILED=1 ;;
+  esac
+}
 
 test_go() {
-  run test go test ./... || FAILED=1
-  expect "go test exits 0" "$ART/test.exit" "^0$"
-  if grep -E "^(FAIL|--- FAIL)" "$ART/test.stdout" > "$ART/test.failures"; then echo "  FAIL $(wc -l < "$ART/test.failures") failing lines in test.stdout"; FAILED=1; fi
-  echo "  $(grep -c '^ok ' "$ART/test.stdout") packages ok"
+  use_floor || { FAILED=1; return; }
+  # Override focused GOFLAGS just as scripts/gate.sh does for a full run.
+  run test go test -count=1 -json -run=. -skip= -short=false ./... || FAILED=1
+  report_tests "$ART/test.stdout"
 }
 
 gate() {
-  if ! command -v golangci-lint >/dev/null && [ -z "${GOLANGCI_LINT:-}" ]; then
-    echo "  SKIP gate: golangci-lint not installed (scripts/gate.sh prints the pinned install command)"; SKIPPED=1; return
+  local logs pass
+  use_floor || { FAILED=1; return; }
+  logs="$(mktemp -d "$ART/gate.XXXXXXXX")" || { FAILED=1; return; }
+  if ! run gate env STASH_GATE_TEST_LOGS="$logs" scripts/gate.sh; then
+    FAILED=1
+    cat "$ART/gate.stderr" >&2
   fi
-  run gate scripts/gate.sh || FAILED=1
+  for pass in test race; do
+    if [ -f "$logs/$pass.json" ]; then
+      report_tests "$logs/$pass.json"
+    else
+      echo "  FAIL gate did not run $pass"
+      FAILED=1
+    fi
+  done
   expect "scripts/gate.sh exits 0" "$ART/gate.exit" "^0$"
 }
 
 # launch [extra flags...]: start our own server on a free loopback port
 launch() {
   if [ -s "$ART/server.pid" ] && kill -0 "$(cat "$ART/server.pid")" 2>/dev/null; then echo "  FAIL a server from this run is already up; run stop first"; FAILED=1; return 1; fi
-  [ -x "$BIN" ] || build || { FAILED=1; return 1; }
+  ensure_build || return 1
+  # Clear the previous listener before polling, even if the child starts late.
+  : > "$ART/server.addr" && : > "$ART/server.log" || { FAILED=1; return 1; }
   (cd "$WORK" && exec "$BIN" --host 127.0.0.1 --port 0 --dump "" --aof "$WORK/appendonly.aof" "$@" > "$ART/server.log" 2>&1) &
   echo $! > "$ART/server.pid"
   local i
@@ -93,7 +134,7 @@ launch() {
   if [ -s "$ART/server.addr" ] && [ "$(python3 "$HERE/resp.py" "$(addr)" PING 2>/dev/null)" = PONG ]; then
     echo "  PASS server ready at $(addr) (pid $(cat "$ART/server.pid"), PING -> PONG)"
   else
-    echo "  FAIL server not ready (see $ART/server.log)"; FAILED=1; return 1
+    echo "  FAIL server not ready (see $ART/server.log)"; FAILED=1; stop; return 1
   fi
 }
 
@@ -121,11 +162,27 @@ persist() {
   [ -s "$ART/server.addr" ] || launch || return
   cmd persist-set SET verify:durable kept; expect "SET before restart replies OK" "$ART/persist-set.stdout" "^OK$"
   stop
-  cp "$WORK/appendonly.aof" "$ART/appendonly.aof.copy" 2>/dev/null
+  cp "$WORK/appendonly.aof" "$ART/appendonly.aof.copy" || FAILED=1
   expect "AOF on disk records the SET" "$WORK/appendonly.aof" "verify:durable"
   launch || return
   cmd persist-get GET verify:durable; expect "GET after restart returns the AOF value" "$ART/persist-get.stdout" '^"kept"$'
   stop
+}
+
+probe() {
+  if [ "$1" = event-loop ]; then
+    case "$(uname -s)" in
+      Darwin|Linux) ;;
+      *) echo "  SKIP event-loop: no native poller"; SKIPPED=1; return ;;
+    esac
+  fi
+  ensure_build || return 1
+  if run "$1" python3 -B "$HERE/probe.py" "$1" "$BIN" "$ART"; then
+    cat "$ART/$1.stdout"
+  else
+    FAILED=1
+    cat "$ART/$1.stderr" >&2
+  fi
 }
 
 cleanup() {
@@ -137,17 +194,31 @@ cleanup() {
 STEP="${1:-}"
 case "$STEP" in
   doctor) doctor || FAILED=1 ;;
-  build) build || FAILED=1 ;;
+  build) ensure_build ;;
   test) test_go ;;
   gate) gate ;;
   launch) shift; launch "$@" ;;
   drive) drive ;;
   persist) persist ;;
+  event-loop|recovery) probe "$STEP" ;;
   stop) stop ;;
   cleanup) cleanup ;;
   all)
-    if doctor; then test_go; gate; launch && { drive; stop; persist; }; else FAILED=1; echo "  doctor failed: not driving this checkout"; fi
-    cleanup ;;
+    if doctor && [ ! -s "$ART/server.pid" ]; then
+      trap cleanup EXIT
+      trap 'exit 130' INT TERM
+      gate
+      if ensure_build; then
+        launch && { drive; stop; persist; }
+        probe event-loop
+        probe recovery
+      fi
+      cleanup
+      trap - EXIT
+    else
+      FAILED=1
+      echo "  FAIL check prerequisites and use a run without a server"
+    fi ;;
   *) sed -n '2,3p' "$0"; exit 2 ;;
 esac
 if [ "$FAILED" != 0 ]; then echo "RESULT: FAIL ($STEP)"; elif [ "$SKIPPED" != 0 ]; then echo "RESULT: PASS with SKIP ($STEP): skipped steps are unverified"; else echo "RESULT: PASS ($STEP)"; fi

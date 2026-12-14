@@ -3,6 +3,7 @@
 package server
 
 import (
+	"errors"
 	"fmt"
 	"syscall"
 )
@@ -70,7 +71,7 @@ func (p *kqueuePoller) setFilter(fd int, filter int16, enable bool) error {
 	}
 
 	err := p.change(fd, filter, syscall.EV_DELETE)
-	if err == syscall.ENOENT {
+	if errors.Is(err, syscall.ENOENT) {
 		return nil
 	}
 	return err

@@ -118,6 +118,21 @@ check_gofmt() {
   fi
 }
 
+# verify-stash collects per-test results for both passes, including skips.
+# Keep the usual console output when running the gate directly.
+run_tests() {
+  local name="$1"
+  shift
+  # A developer's GOFLAGS may select only one test or skip long tests.
+  set -- -run=. -skip= -short=false "$@" ./...
+  if [ -n "${STASH_GATE_TEST_LOGS:-}" ]; then
+    echo "go test events: $STASH_GATE_TEST_LOGS/$name.json"
+    go test -count=1 -json "$@" > "$STASH_GATE_TEST_LOGS/$name.json"
+  else
+    go test "$@"
+  fi
+}
+
 step "floor toolchain matches go.mod" check_floor
 export GOTOOLCHAIN="$floor"
 step "go version" go version
@@ -128,9 +143,9 @@ lint="${GOLANGCI_LINT:-golangci-lint}"
 step "gofmt" check_gofmt
 step "build" go build -o /dev/null ./cmd/stash
 step "vet" go vet ./...
-step "test" go test ./...
+step "test" run_tests test
 step "lint" "$lint" run
-step "race" go test -race -shuffle=on ./...
+step "race" run_tests race -race -shuffle=on
 for target in darwin/amd64 darwin/arm64 windows/amd64; do
   step "vet $target" env CGO_ENABLED=0 GOOS="${target%/*}" GOARCH="${target#*/}" go vet ./...
 done
