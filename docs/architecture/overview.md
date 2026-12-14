@@ -181,7 +181,7 @@ The `--event-loop` flag replaces goroutine-per-connection networking with a sing
 
 Platform support is limited to the following systems:
 
-- Linux uses `epoll` and macOS uses `kqueue`, both through the standard-library `syscall` package with level-triggered readiness.
+- Linux uses `epoll` and macOS uses `kqueue`, both through the standard-library `syscall` package with level-triggered readiness. Removing an absent kqueue filter succeeds so the loop can disable the same interest twice.
 - Every other platform (including Windows) logs a warning and falls back to the default goroutine-per-connection path, so the flag is safe to set everywhere.
 
 Inside the loop, each accepted socket is non-blocking and belongs to a connection state machine. Readable sockets feed buffered bytes into request parsing and command execution. Writable sockets flush the connection's Client output under backpressure. When another connection or goroutine pushes to a connection, its Client output lists the connection once on the loop's dirty list. The loop takes that list on every iteration, after the events of the one before, so what a `PUBLISH` on the loop queued for its subscribers is written without a wakeup. A pusher on another goroutine wakes the poller only while the loop is waiting in it: the loop announces the wait, looks at the list once more, and wakes itself if anything is there, so no wakeup is lost between the two.
