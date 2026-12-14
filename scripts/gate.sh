@@ -110,7 +110,7 @@ lint_install_hint() {
 # Go is installed.
 check_gofmt() {
   local unformatted
-  unformatted="$("$(go env GOROOT)/bin/gofmt" -s -l .)"
+  unformatted="$("$(go_env_value GOROOT)/bin/gofmt" -s -l .)"
   if [ -n "$unformatted" ]; then
     printf '%s\n' "$unformatted" >&2
     say "the files above need gofmt -s; fix with: gofmt -s -w ."
